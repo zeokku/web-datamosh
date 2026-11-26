@@ -1,0 +1,19 @@
+# datamosh
+
+A browser-only datamoshing editor: import videos, see their I/P frames, and delete, bloom or swap keyframes between clips. The export is an MP4 with the mosh baked into a valid H.264 stream, so it plays the same in every player.
+
+Runs entirely client-side on WebCodecs (Chromium first; Firefox and Safari best-effort).
+
+## Develop
+
+```sh
+bun install
+bun run dev        # dev server
+bun test           # bitstream and layout tests (needs ffmpeg)
+bun run e2e        # full UI run in headless Chromium (needs ffmpeg and a Playwright Chromium)
+bun run build      # static site in dist/
+```
+
+## Deploy
+
+Pushing to `main` runs `.github/workflows/pages.yml`, which tests, builds and publishes `dist/` to GitHub Pages. In the repository settings, set Pages → Source to "GitHub Actions".

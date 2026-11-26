@@ -1,0 +1,167 @@
+// End-to-end check in headless Chromium: build, serve under a GitHub Pages-style subpath, import
+// real media, mosh it through the UI, export, and verify the MP4 with ffprobe and ffmpeg.
+// Usage: bun scripts/e2e.ts   (CHROMIUM=/path/to/chrome picks the browser)
+import { $ } from "bun";
+import { readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { chromium } from "playwright-core";
+
+const root = new URL("..", import.meta.url).pathname;
+const work = `${root}node_modules/.cache/e2e/`;
+const base = "/web-datamoshing/";
+const fps = 30;
+
+await $`mkdir -p ${work} && rm -rf ${work}dist`;
+await $`bun build ${root}index.html --outdir ${work}dist --minify`.quiet();
+
+// A: H.264 with B-frames + AAC, 3 s. B: VP9 + Opus, 2 s. Both 16:9 sources into a 320×180 project.
+const clipA = `${work}a.mp4`;
+const clipB = `${work}b.webm`;
+await $`ffmpeg -v error -y -f lavfi -i testsrc2=size=640x360:rate=30:duration=3 -f lavfi -i sine=frequency=440:duration=3 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest ${clipA}`;
+await $`ffmpeg -v error -y -f lavfi -i mandelbrot=size=640x360:rate=30,trim=duration=2 -f lavfi -i sine=frequency=660:duration=2 -c:v libvpx-vp9 -b:v 1M -c:a libopus -shortest ${clipB}`;
+
+const server = Bun.serve({
+  port: 0,
+  fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (!path.startsWith(base)) return new Response("not under base path", { status: 404 });
+    const file = Bun.file(`${work}dist/${path.slice(base.length) || "index.html"}`);
+    return file.size ? new Response(file) : new Response("missing", { status: 404 });
+  },
+});
+
+function findChromium(): string {
+  if (process.env.CHROMIUM) return process.env.CHROMIUM;
+  const cache = `${homedir()}/.cache/ms-playwright`;
+  const shell = readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().at(-1);
+  if (!shell) throw new Error("No Playwright Chromium found; set CHROMIUM.");
+  return `${cache}/${shell}/chrome-headless-shell-linux64/chrome-headless-shell`;
+}
+
+const browser = await chromium.launch({ executablePath: findChromium(), args: ["--autoplay-policy=no-user-gesture-required"] });
+const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true });
+const problems: string[] = [];
+page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
+page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
+page.on("response", (r) => r.status() >= 400 && problems.push(`HTTP ${r.status()} ${r.url()}`));
+
+const step = async (label: string, action: () => Promise<unknown>) => {
+  process.stdout.write(`• ${label}… `);
+  await action();
+  console.log("ok");
+};
+const frameReadout = async () => Number((await page.locator(".timecode").textContent())!.match(/frame (\d+)/)![1]);
+const press = async (key: string, times = 1) => {
+  for (let i = 0; i < times; i++) await page.keyboard.press(key);
+};
+
+try {
+  await step("open app under subpath", () => page.goto(`http://localhost:${server.port}${base}`));
+  await step("create 320×180 project", async () => {
+    await page.selectOption("select >> nth=0", "custom");
+    await page.fill("input[type=number] >> nth=0", "320");
+    await page.locator("input[type=number] >> nth=0").blur();
+    await page.fill("input[type=number] >> nth=1", "180");
+    await page.locator("input[type=number] >> nth=1").blur();
+    await page.click("button[type=submit]");
+    await page.waitForSelector(".editor");
+  });
+  await step("import H.264 MP4 and VP9 WebM", async () => {
+    const chooser = page.waitForEvent("filechooser");
+    await page.click("text=Import video…");
+    await (await chooser).setFiles([clipA, clipB]);
+    await page.waitForFunction(() => document.querySelectorAll(".lane.source:not(.importing)").length === 2, null, { timeout: 60_000 });
+  });
+  await step("append clip B to the output", async () => {
+    await page.click(".lane.source >> nth=1 >> .lane-label");
+    await page.click("text=Append range to output");
+    await page.waitForFunction(() => document.querySelector(".lane.output .lane-meta")?.textContent?.startsWith("150 fr"));
+  });
+  await step("delete the keyframe at the A→B cut", async () => {
+    await page.click(".lane.output .lane-label");
+    await press("Shift+ArrowRight");
+    if ((await frameReadout()) !== 90) throw new Error(`expected the cut keyframe at 90, at ${await frameReadout()}`);
+    await press("Delete");
+    await page.waitForFunction(() => document.querySelector(".lane.output .lane-meta")?.textContent?.startsWith("149 fr"));
+  });
+  await step("bloom a P-frame ×20", async () => {
+    await press("ArrowRight", 5);
+    await page.fill(".bloom input", "20");
+    await page.click(".bloom button");
+    await page.waitForFunction(() => document.querySelector(".lane.output .lane-meta")?.textContent?.startsWith("169 fr"));
+  });
+  await step("replace output frame 40 with a keyframe from clip B", async () => {
+    await press("ArrowLeft", 200);
+    await press("ArrowRight", 40);
+    await page.click(".lane.source >> nth=1 >> .lane-label");
+    await press("ArrowRight", 10);
+    await page.click("text=Use this frame as keyframe at output #40");
+    await page.waitForFunction(() => !document.querySelector(".busy"));
+    await page.click(".lane.output .lane-label");
+    await page.waitForFunction(() => document.querySelector(".inspector .kind")?.textContent?.startsWith("I"));
+  });
+  await step("play the output", async () => {
+    await press("ArrowLeft", 200);
+    await press(" ");
+    await page.waitForTimeout(1500);
+    await press(" ");
+    const reached = await frameReadout();
+    if (reached < 20) throw new Error(`playback only reached frame ${reached}`);
+  });
+  await page.screenshot({ path: `${work}editor.png` });
+
+  const exported = `${work}export.mp4`;
+  await step("export MP4", async () => {
+    const download = page.waitForEvent("download", { timeout: 60_000 });
+    await page.click("text=Export MP4");
+    await (await download).saveAs(exported);
+  });
+  await step("verify export with ffprobe and ffmpeg", async () => {
+    const probe = JSON.parse(await $`ffprobe -v error -show_streams -count_frames -of json ${exported}`.text());
+    const video = probe.streams.find((s: { codec_type: string }) => s.codec_type === "video");
+    const audio = probe.streams.find((s: { codec_type: string }) => s.codec_type === "audio");
+    if (video?.codec_name !== "h264" || Number(video.nb_read_frames) !== 169) throw new Error(`video stream: ${JSON.stringify(video)}`);
+    if (!audio) throw new Error("no audio stream");
+    const duration = Number(audio.duration);
+    if (Math.abs(duration - 169 / fps) > 0.1) throw new Error(`audio lasts ${duration}s, expected ${169 / fps}s`);
+    const decode = await $`ffmpeg -hide_banner -v warning -i ${exported} -f null -`.quiet();
+    if (decode.stderr.toString().trim()) throw new Error(`ffmpeg decode warnings:\n${decode.stderr}`);
+    console.log(`(${video.codec_name} ${video.width}×${video.height} ${video.nb_read_frames} frames, ${audio.codec_name} ${duration.toFixed(2)}s)`);
+  });
+  await step("trim the end of segment B by dragging its edge", async () => {
+    const box = (await page.locator("canvas[data-lane=output]").boundingBox())!;
+    const pxPerFrame = 6;
+    const edgeX = box.x + 169 * pxPerFrame - 1;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(edgeX, y);
+    await page.mouse.down();
+    await page.mouse.move(edgeX - 30, y, { steps: 5 });
+    await page.mouse.move(edgeX - 60, y, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector(".lane.output .lane-meta")?.textContent?.startsWith("159 fr"));
+  });
+  await step("drag a clip A frame onto output frame 120", async () => {
+    const source = (await page.locator(".lane.source >> nth=0 >> canvas").boundingBox())!;
+    const target = (await page.locator("canvas[data-lane=output]").boundingBox())!;
+    await page.mouse.move(source.x + 30 * 6 + 3, source.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(source.x + 30 * 6 + 3, source.y + 60, { steps: 5 });
+    await page.mouse.move(target.x + 120 * 6 + 3, target.y + 40, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelectorAll(".edit-list li").length > 0 || document.querySelector(".inspector h2"));
+    await page.click(".lane.output .lane-label");
+    await page.waitForFunction(() => !document.querySelector(".busy"));
+    await page.mouse.click(target.x + 120 * 6 + 3, target.y + 40);
+    await page.waitForFunction(() => document.querySelector(".inspector .kind")?.textContent?.startsWith("I"));
+  });
+  await page.screenshot({ path: `${work}editor-after-drag.png` });
+  if (problems.length) throw new Error(problems.join("\n"));
+  console.log(`\nAll checks passed. Screenshots: ${work}editor.png, ${work}editor-after-drag.png`);
+} catch (error) {
+  await page.screenshot({ path: `${work}failure.png` }).catch(() => undefined);
+  console.error(`\n${error instanceof Error ? error.message : error}\n${problems.join("\n")}\nScreenshot: ${work}failure.png`);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  server.stop();
+}

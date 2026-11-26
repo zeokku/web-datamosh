@@ -1,0 +1,23 @@
+{
+  "name": "web-datamoshing",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "bun ./index.html",
+    "build": "bun build ./index.html --outdir dist --minify",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "e2e": "bun scripts/e2e.ts",
+    "fixtures": "bun scripts/fixtures.ts"
+  },
+  "dependencies": {
+    "@preact/signals": "^2.11.4",
+    "mediabunny": "^1.66.5",
+    "preact": "^11.2.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "playwright-core": "^1.65.1",
+    "typescript": "^7.0.2"
+  }
+}
