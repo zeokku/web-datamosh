@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "bun ./index.html",
-    "build": "bun build ./index.html --outdir dist --minify",
+    "build": "bun build ./index.html --outdir dist --minify && cp -r public/. dist/",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "e2e": "bun scripts/e2e.ts",

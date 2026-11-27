@@ -18,6 +18,7 @@ Deleting an IDR or duplicating a P-frame leaves a `frame_num` gap. ffmpeg's deco
 ## Bun bundler
 
 - `bun build ./index.html` emits relative asset URLs (`./index-….js`), so `dist/` works under a GitHub Pages project subpath without a public-path option.
+- The HTML bundler hashes and rewrites files referenced by `<link href>` (stylesheet, icon, apple-touch-icon) but leaves `<meta content>` untouched, and has no public-directory option. The social image (`og:image`, which must be an absolute URL with a stable name) therefore lives in `public/`, and the `build` script copies `public/` into `dist/`. `--minify` doesn't minify the HTML itself.
 - Bun doesn't bundle `new Worker(new URL("./x.ts", import.meta.url))` for the browser: the URL is left pointing at an unbuilt `.ts` file (its docs say workers must be listed as extra entrypoints). Normalization therefore runs on the main thread. It's mostly async WebCodecs/mediabunny work; the main-thread cost is one `drawImage` per frame.
 
 ## Preact 11

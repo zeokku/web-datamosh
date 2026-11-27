@@ -1,8 +1,8 @@
-# datamosh
+# web-datamosh
 
-A browser-only datamoshing editor: import videos, see their I/P frames, and delete, bloom or swap keyframes between clips. The export is an MP4 with the mosh baked into a valid H.264 stream, so it plays the same in every player.
+Online video datamoshing in your browser: import videos, see their I/P frames, and delete, bloom or swap keyframes between clips. The export is an MP4 with the mosh baked into a valid H.264 stream, so it plays the same in every player.
 
-Runs entirely client-side on WebCodecs (Chromium first; Firefox and Safari best-effort).
+Runs entirely locally client-side on WebCodecs (Chromium first; Firefox and Safari best-effort).
 
 ## Develop
 
