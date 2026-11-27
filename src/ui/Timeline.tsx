@@ -1,9 +1,10 @@
 import { useSignalEffect } from "@preact/signals";
 import type { TargetedMouseEvent, TargetedPointerEvent } from "preact";
 import { useEffect, useRef } from "preact/hooks";
+import { isKeyframe } from "../engine/layout.ts";
 import { markedRange, removeClip, trimSegment } from "../state/actions.ts";
 import { clipById, clips, draftOutput, headOf, imports, layout, output, playhead, setHead, settings, view } from "../state/store.ts";
-import type { ClipImport, View } from "../state/types.ts";
+import type { ClipImport, Segment, SourceClip, View } from "../state/types.ts";
 import { drag, endDrag, moveDrag, startDrag } from "./dnd.ts";
 import { COLORS, drawDeletion, drawFrames, drawPlayhead, drawRange, frameX, type Viewport } from "./lane.ts";
 import { selectLane } from "./playback.ts";
@@ -17,6 +18,8 @@ const HEADER_HEIGHT = 16;
 /** Vertical pointer travel that turns a scrub on a source lane into a drag. */
 const DRAG_THRESHOLD = 18;
 const EDGE_GRAB = 6;
+/** Pointer distance within which a dragged in-point snaps to a keyframe. */
+const KEYFRAME_SNAP = 12;
 
 /** Wheel delta in pixels; Firefox reports mouse wheels in lines. */
 const wheelPixels = (e: WheelEvent): number => (e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaY);
@@ -250,6 +253,24 @@ function edgeAt(position: number): Edge | null {
   return null;
 }
 
+/** Whether the segment's source frame `source` is a keyframe: one of the clip's own, or one inserted by an edit. */
+const startsWithKeyframe = (clip: SourceClip, segment: Segment, source: number): boolean =>
+  isKeyframe(clip.frames[source]!.kind) || segment.edits[source]?.kind === "keyframe";
+
+/**
+ * The nearest keyframe to in-point `source` within snapping distance, else `source` itself. Starting
+ * anywhere else encodes a new keyframe, so a cut near an existing one most likely means that one.
+ */
+function snapIn(clip: SourceClip, segment: Segment, source: number): number {
+  const reach = Math.floor(KEYFRAME_SNAP / pxPerFrame.value);
+  for (let distance = 0; distance <= reach; distance++) {
+    for (const candidate of [source - distance, source + distance]) {
+      if (candidate >= 0 && candidate < segment.out && startsWithKeyframe(clip, segment, candidate)) return candidate;
+    }
+  }
+  return source;
+}
+
 function OutputLane() {
   const lane: View = { lane: "output" };
   const active = view.value.lane === "output";
@@ -346,7 +367,7 @@ function OutputLane() {
     const trimmed = (clientX: number) => {
       const delta = Math.round((clientX - startX) / pxPerFrame.value);
       return edge.side === "in"
-        ? { ...segment, in: Math.min(segment.out - 1, Math.max(0, segment.in + delta)) }
+        ? { ...segment, in: snapIn(clip, segment, Math.min(segment.out - 1, Math.max(0, segment.in + delta))) }
         : { ...segment, out: Math.max(segment.in + 1, Math.min(clip.frames.length, segment.out + delta)) };
     };
     trackPointer(
