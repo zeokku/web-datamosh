@@ -76,6 +76,10 @@ const zoomSlider = () => page.locator(".zoom input").evaluate((input: HTMLInputE
 
 try {
   await step("open app under subpath", () => page.goto(`http://localhost:${server.port}${base}`));
+  await step("home page demo video plays", () => page.waitForFunction(() => {
+    const video = document.querySelector<HTMLVideoElement>(".demo video");
+    return video && video.readyState >= 2 && !video.paused;
+  }));
   await step("create 320×180 project", async () => {
     await page.selectOption("select >> nth=0", "custom");
     await page.fill("input[type=number] >> nth=0", "320");
@@ -84,6 +88,31 @@ try {
     await page.locator("input[type=number] >> nth=1").blur();
     await page.click("button[type=submit]");
     await page.waitForSelector(".editor");
+  });
+  await step("guide opens on the first project and steps through to Done", async () => {
+    const guide = page.locator("dialog.guide");
+    await guide.waitFor();
+    const titles = [];
+    for (;;) {
+      titles.push(await guide.locator("h1").textContent());
+      const next = guide.locator("button.primary");
+      const label = await next.textContent();
+      await next.click();
+      if (label === "Done") break;
+    }
+    await guide.waitFor({ state: "detached" });
+    if (titles.length !== 5) throw new Error(`guide steps: ${JSON.stringify(titles)}`);
+  });
+  await step("Guide button and ? reopen the guide, Escape and Skip close it", async () => {
+    const guide = page.locator("dialog.guide");
+    await page.click("button:text-is('Guide')");
+    await guide.waitFor();
+    await page.keyboard.press("Escape");
+    await guide.waitFor({ state: "detached" });
+    await page.keyboard.press("?");
+    await guide.waitFor();
+    await guide.locator("text=Skip").click();
+    await guide.waitFor({ state: "detached" });
   });
   await step("import H.264 MP4 and VP9 WebM", async () => {
     const chooser = page.waitForEvent("filechooser");
@@ -95,6 +124,17 @@ try {
     await page.click(".lane.source >> nth=1 >> .lane-label");
     await page.click("text=Append range to output");
     await page.waitForFunction(() => document.querySelector(".lane.output .lane-meta")?.textContent?.startsWith("150 fr"));
+  });
+  await step("editor shortcuts are off while the guide is open", async () => {
+    const guide = page.locator("dialog.guide");
+    await page.keyboard.press("?");
+    await guide.waitFor();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowRight");
+    const state = { play: await page.locator(".transport .play").textContent(), frame: await frameReadout() };
+    await page.keyboard.press("Escape");
+    await guide.waitFor({ state: "detached" });
+    if (state.play !== "▶" || state.frame !== 0) throw new Error(`keys reached the editor under the guide: ${JSON.stringify(state)}`);
   });
   await step("split preview keeps the last selected clip on the right", async () => {
     const labels = () => page.locator(".preview-stage .pane-label").allTextContents();

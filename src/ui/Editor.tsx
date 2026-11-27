@@ -7,6 +7,8 @@ import { busy, clipById, layout, notice, playhead, setHead, settings, view } fro
 import { ContextMenu } from "./ContextMenu.tsx";
 import { drag } from "./dnd.ts";
 import { download, droppedVideos, pickFiles, VIDEO_TYPES } from "./files.ts";
+import { Guide } from "./Guide.tsx";
+import { guideOpen, openGuide, showGuideOnce } from "./guideState.ts";
 import { Inspector } from "./Inspector.tsx";
 import { togglePause, togglePlay } from "./playback.ts";
 import { Preview } from "./Preview.tsx";
@@ -16,6 +18,7 @@ import { fitZoom, maxZoom, pxPerFrame, setZoom } from "./timelineState.ts";
 export function Editor() {
   useEffect(() => {
     window.addEventListener("keydown", onKey);
+    showGuideOnce();
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const project = settings.value!;
@@ -57,6 +60,9 @@ export function Editor() {
           />
         </label>
         <span class="spacer" />
+        <button onClick={openGuide} title="Guide (?)">
+          Guide
+        </button>
         <button class="primary" onClick={exportVideo} disabled={!!busy.value || !!layout.value.error || layout.value.frames.length === 0}>
           Export MP4
         </button>
@@ -67,6 +73,7 @@ export function Editor() {
       </main>
       <Timeline />
       <ContextMenu />
+      {guideOpen.value && <Guide />}
       {drag.value && (
         <div class="drag-ghost" style={{ left: `${drag.value.x + 12}px`, top: `${drag.value.y + 12}px` }}>
           {drag.value.payload.label}
@@ -83,6 +90,8 @@ export function Editor() {
 }
 
 function onKey(e: KeyboardEvent): void {
+  // The modal guide doesn't stop keydown reaching window, so Space would still toggle playback.
+  if (guideOpen.value) return;
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
   const action = shortcut(e);
   if (!action) return;
@@ -110,6 +119,8 @@ function shortcut(e: KeyboardEvent): (() => void) | null {
       return togglePlay;
     case "enter":
       return togglePause;
+    case "?":
+      return openGuide;
     case "arrowleft":
       return () => setHead(lane, e.shiftKey ? adjacentKeyframe(-1) : playhead.value - 1);
     case "arrowright":

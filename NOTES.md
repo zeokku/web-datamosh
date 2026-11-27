@@ -37,4 +37,4 @@ Numeric `style` values get no `px` suffix: `setStyle` assigns `style[key] = valu
 
 ## Videos in the README
 
-GitHub strips a `<video>` tag that points at a file committed to the repo (its Markdown API renders `<video src="assets/demo.mp4">` as an empty `<p>`). A player only shows up for a video dragged into the README editor on github.com, which uploads it and inserts its URL. `assets/` holds the source videos outside `public/`, so the build doesn't deploy them to Pages.
+GitHub strips a `<video>` tag that points at a file committed to the repo (its Markdown API renders `<video src="assets/demo.mp4">` as an empty `<p>`). A player only shows up for a video dragged into the README editor on github.com, which uploads it and inserts its URL. `assets/` holds the source videos outside `public/`, so the build doesn't deploy them to Pages. The home-page demo is a copy of `assets/demo.mp4` with the audio stripped (`ffmpeg -i assets/demo.mp4 -map 0:v -c copy -movflags +faststart src/demo.mp4`), imported from `NewProject.tsx`: Bun's file loader copies it into `dist/` with a hashed name and the import resolves to that relative URL, in the dev server too.
