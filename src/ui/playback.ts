@@ -1,4 +1,4 @@
-import { computed, effect, type ReadonlySignal, untracked } from "@preact/signals";
+import { batch, computed, effect, type ReadonlySignal, untracked } from "@preact/signals";
 import type { AudioPiece } from "../engine/layout.ts";
 import { FrameView } from "../engine/player.ts";
 import { outputStream, type Stream } from "../engine/stream.ts";
@@ -39,6 +39,8 @@ function audioPieces(lane: View): { pieces: readonly AudioPiece[]; frames: numbe
 let audioContext: AudioContext | null = null;
 let audioNode: AudioBufferSourceNode | null = null;
 let raf = 0;
+/** Where the current playback started, for `stop` to return to. */
+let playedFrom: { lane: View; frame: number } | null = null;
 
 /** Connects the output and source preview canvases; returns a function that disconnects them. */
 export function attachPreview(outputCanvas: HTMLCanvasElement, sourceCanvas: HTMLCanvasElement): () => void {
@@ -83,7 +85,14 @@ export function selectLane(lane: View): void {
   if (lane.lane === "clip") sourceClipId.value = lane.clipId;
 }
 
+/** Plays, or stops and returns to where playback started (Space in video editors). */
 export function togglePlay(): void {
+  if (playing.value) stop();
+  else play();
+}
+
+/** Plays, or pauses where the playhead is. */
+export function togglePause(): void {
   if (playing.value) pause();
   else play();
 }
@@ -95,6 +104,7 @@ export function play(): void {
   if (!project || !pane.stream.value) return;
   const { pieces, frames } = audioPieces(lane);
   const startFrame = headOf(lane) >= frames - 1 ? 0 : headOf(lane);
+  playedFrom = { lane, frame: startFrame };
 
   audioContext ??= new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE });
   void audioContext.resume();
@@ -123,6 +133,16 @@ export function play(): void {
     raf = requestAnimationFrame(tick);
   };
   raf = requestAnimationFrame(tick);
+}
+
+/** Pauses and moves the playhead back to where playback started. */
+export function stop(): void {
+  const from = playedFrom;
+  // One batch, so the preview decodes only the start frame, not the frame playback stopped at too.
+  batch(() => {
+    pause();
+    if (from) setHead(from.lane, from.frame);
+  });
 }
 
 export function pause(): void {

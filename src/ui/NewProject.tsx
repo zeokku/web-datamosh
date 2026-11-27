@@ -1,7 +1,10 @@
+import type { TargetedDragEvent } from "preact";
 import { useState } from "preact/hooks";
+import { even, formatFps, MAX_SIZE, probeVideo } from "../media/probe.ts";
 import { createProject } from "../state/project.ts";
-import { busy } from "../state/store.ts";
+import { busy, notify } from "../state/store.ts";
 import type { KeyframeMode, ProjectSettings, ScaleMode } from "../state/types.ts";
+import { droppedVideos } from "./files.ts";
 
 const PRESETS = [
   { label: "720p", width: 1280, height: 720 },
@@ -12,25 +15,65 @@ const PRESETS = [
 ];
 const FRAME_RATES = [24, 25, 30, 60];
 
-/** H.264 in 4:2:0 needs even dimensions. */
-const even = (value: number) => Math.max(16, Math.round(value / 2) * 2);
-
 export function NewProject() {
   const [project, setProject] = useState<ProjectSettings>({ width: 1280, height: 720, fps: 30, scale: "fit", keyframes: "source" });
   const update = (patch: Partial<ProjectSettings>) => setProject({ ...project, ...patch });
   const preset = PRESETS.find((p) => p.width === project.width && p.height === project.height)?.label ?? "custom";
+  const frameRates = FRAME_RATES.includes(project.fps) ? FRAME_RATES : [...FRAME_RATES, project.fps].sort((a, b) => a - b);
+  /** The dropped video, imported once the project is created. */
+  const [source, setSource] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const onDrop = async (e: DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    const [file] = droppedVideos(e);
+    if (!file) return;
+    try {
+      const { width, height, fps } = await probeVideo(file);
+      setProject((current) => ({ ...current, width, height, fps: fps ?? current.fps }));
+      setSource(file);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), true);
+    }
+  };
+  const onDragLeave = (e: TargetedDragEvent<HTMLDivElement>) => {
+    if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragging(false);
+  };
 
   return (
-    <div class="dialog-backdrop">
+    <div
+      class={`dialog-backdrop${dragging ? " dragging" : ""}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <form
         class="dialog"
         onSubmit={(e) => {
           e.preventDefault();
-          void createProject(project);
+          void createProject(project, source ? [source] : []);
         }}
       >
         <h1>New datamosh project</h1>
         <p class="hint">Every imported video is re-encoded once to this format, so keyframes and motion frames can be swapped between clips.</p>
+        <div class="drop-source">
+          {source ? (
+            <>
+              <span>
+                Settings from <strong>{source.name}</strong>, imported on create
+              </span>
+              <button type="button" title="Don't import this video" onClick={() => setSource(null)}>
+                ×
+              </button>
+            </>
+          ) : (
+            <span>Drop a video here to use its size and frame rate</span>
+          )}
+        </div>
         <label>
           Resolution
           <select
@@ -51,19 +94,19 @@ export function NewProject() {
         <div class="row">
           <label>
             Width
-            <input type="number" step={2} min={16} max={4096} value={project.width} onChange={(e) => update({ width: even(Number(e.currentTarget.value)) })} />
+            <input type="number" step={2} min={16} max={MAX_SIZE} value={project.width} onChange={(e) => update({ width: even(Number(e.currentTarget.value)) })} />
           </label>
           <label>
             Height
-            <input type="number" step={2} min={16} max={4096} value={project.height} onChange={(e) => update({ height: even(Number(e.currentTarget.value)) })} />
+            <input type="number" step={2} min={16} max={MAX_SIZE} value={project.height} onChange={(e) => update({ height: even(Number(e.currentTarget.value)) })} />
           </label>
         </div>
         <label>
           Frame rate
           <select value={project.fps} onChange={(e) => update({ fps: Number(e.currentTarget.value) })}>
-            {FRAME_RATES.map((fps) => (
+            {frameRates.map((fps) => (
               <option key={fps} value={fps}>
-                {fps} fps
+                {formatFps(fps)} fps{FRAME_RATES.includes(fps) ? "" : " (from video)"}
               </option>
             ))}
           </select>

@@ -31,6 +31,10 @@ The targeted event types (`TargetedPointerEvent`, `TargetedMouseEvent`, …) are
 
 Numeric `style` values get no `px` suffix: `setStyle` assigns `style[key] = value` as is, so `style={{ width: 300 }}` is silently ignored by the browser. Lengths must be strings (`` `${n}px` ``). Unitless properties and custom properties (`--hue`) are unaffected.
 
+## Taking project settings from a dropped video
+
+`probeVideo` (`src/media/probe.ts`) uses mediabunny's `getDisplayWidth`/`getDisplayHeight`, which already apply rotation and pixel aspect ratio, matching what `drawWithFit` draws on import. The frame rate comes from `computePacketStats(300)`: it counts packet durations too, so a prefix of the stream gives the exact rate. Measured rates still drift (29.97002…), so they snap to a whole number or an NTSC rate (n·1000/1001) and stay fractional in `ProjectSettings.fps`. The MP4 muxer turns them into a rational timescale (1001/30000), so a 29.97 fps project imports without resampling and exports at 29.97. In ffmpeg, `-display_rotation` is an input option: the test remuxes with `-display_rotation 90 -i plain.mp4 -c copy`.
+
 ## Videos in the README
 
 GitHub strips a `<video>` tag that points at a file committed to the repo (its Markdown API renders `<video src="assets/demo.mp4">` as an empty `<p>`). A player only shows up for a video dragged into the README editor on github.com, which uploads it and inserts its URL. `assets/` holds the source videos outside `public/`, so the build doesn't deploy them to Pages.

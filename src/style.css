@@ -222,6 +222,24 @@ input[type="number"] {
   box-shadow: none;
 }
 
+.placement-guide {
+  position: absolute;
+  background: var(--accent);
+  opacity: 0.8;
+}
+
+.placement-guide.vertical {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.placement-guide.horizontal {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
 .placement-box {
   position: absolute;
   pointer-events: auto;
@@ -675,6 +693,28 @@ input[type="number"] {
 .dialog .row {
   display: flex;
   gap: 12px;
+}
+
+.drop-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.drop-source strong {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.dialog-backdrop.dragging .drop-source {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .dialog button.primary {

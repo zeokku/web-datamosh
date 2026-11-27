@@ -34,7 +34,7 @@ export function Preview() {
         <button onClick={() => step(-1)} title="Previous frame (←)">
           ◀︎
         </button>
-        <button class="play" onClick={togglePlay} disabled={length === 0} title="Play / pause (Space)">
+        <button class="play" onClick={togglePlay} disabled={length === 0} title="Play / stop and return (Space) · pause here (Enter)">
           {playing.value ? "❚❚" : "▶"}
         </button>
         <button onClick={() => step(1)} title="Next frame (→)">

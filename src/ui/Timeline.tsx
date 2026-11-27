@@ -16,8 +16,10 @@ const SOURCE_HEIGHT = 58;
 const OUTPUT_HEIGHT = 78;
 const RULER_HEIGHT = 22;
 const HEADER_HEIGHT = 16;
-/** Vertical pointer travel that turns a scrub on a source lane into a drag. */
+/** Vertical pointer travel that turns a press on a source lane into a drag. */
 const DRAG_THRESHOLD = 18;
+/** Mostly horizontal pointer travel after which a press on a source lane stays a scrub until released. */
+const SCRUB_LOCK = 8;
 const EDGE_GRAB = 6;
 /** Pointer distance within which a dragged in-point snaps to a keyframe. */
 const KEYFRAME_SNAP = 12;
@@ -165,13 +167,16 @@ function SourceLane({ clipId }: { clipId: string }) {
     const canvas = e.currentTarget;
     const grabbed = Math.floor(frameAtPointer(e));
     setHead(lane, grabbed);
-    const startY = e.clientY;
-    let dragging = false;
+    const [startX, startY] = [e.clientX, e.clientY];
+    // A press becomes a scrub or a drag by its first clear direction, so a scrub that drifts down never starts a drag.
+    let mode: "undecided" | "scrub" | "drag" = "undecided";
     trackPointer(
       e,
       (move) => {
-        if (!dragging && Math.abs(move.clientY - startY) > DRAG_THRESHOLD) {
-          dragging = true;
+        const [dx, dy] = [Math.abs(move.clientX - startX), Math.abs(move.clientY - startY)];
+        if (mode === "undecided" && dx > SCRUB_LOCK && dx > dy) mode = "scrub";
+        if (mode === "undecided" && dy > DRAG_THRESHOLD) {
+          mode = "drag";
           const current = clipById(clipId)!;
           const [start, end] = markedRange(current);
           const inRange = (current.marks.in !== null || current.marks.out !== null) && grabbed >= start && grabbed < end;
@@ -183,10 +188,10 @@ function SourceLane({ clipId }: { clipId: string }) {
             move.clientY,
           );
         }
-        if (dragging) moveDrag(move.clientX, move.clientY);
+        if (mode === "drag") moveDrag(move.clientX, move.clientY);
         else setHead(lane, frameAtClientX(canvas, move.clientX));
       },
-      () => dragging && endDrag(),
+      () => mode === "drag" && endDrag(),
     );
   };
 

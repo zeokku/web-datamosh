@@ -13,6 +13,11 @@ export function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
 
 export const VIDEO_TYPES = "video/*,.mkv,.webm,.mov,.mp4,.m4v,.ts";
 
+const isVideoFile = (file: File) => file.type.startsWith("video/") || /\.(mkv|webm|mov|mp4|m4v|ts)$/i.test(file.name);
+
+/** The video files of a drop. */
+export const droppedVideos = (e: DragEvent) => [...(e.dataTransfer?.files ?? [])].filter(isVideoFile);
+
 export function download(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
   const link = Object.assign(document.createElement("a"), { href: url, download: name });

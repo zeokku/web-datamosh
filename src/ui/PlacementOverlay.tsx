@@ -1,9 +1,10 @@
 import type { RefObject, TargetedPointerEvent, TargetedWheelEvent } from "preact";
+import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { baseScale, drawLayer, layerSize } from "../media/draw.ts";
 import { settings } from "../state/store.ts";
 import type { KeyframeLayer } from "../state/types.ts";
-import { applyGesture, type Gesture, type Point, scaleBy } from "./gesture.ts";
+import { applyGesture, type Gesture, type Guides, NO_GUIDES, type Point, scaleBy, snapPlacement } from "./gesture.ts";
 import { commitDraft, placementDraft, setDraft, shownLayer } from "./placement.ts";
 import { trackPointer } from "./pointer.ts";
 
@@ -12,6 +13,16 @@ const HANDLES = SIDES.flatMap((hy) => SIDES.map((hx) => ({ hx, hy }))).filter(({
 const CURSORS: Record<string, string> = { "-1,-1": "nwse-resize", "1,1": "nwse-resize", "1,-1": "nesw-resize", "-1,1": "nesw-resize", "0,-1": "ns-resize", "0,1": "ns-resize", "-1,0": "ew-resize", "1,0": "ew-resize" };
 /** Wheel pause after which a wheel zoom is committed, so one spin is one undo step and one encode. */
 const WHEEL_COMMIT_DELAY = 300;
+/** Screen distance within which the picture snaps to the frame's edges and center lines. */
+const SNAP_PIXELS = 8;
+/** Pointer and wheel sensitivity while Ctrl is held, for fine adjustments. */
+const FINE = 0.2;
+
+/** Ctrl (Cmd on macOS) turns off snapping and slows the gesture down. */
+const isFine = (e: { ctrlKey: boolean; metaKey: boolean }): boolean => e.ctrlKey || e.metaKey;
+
+/** The frame lines the picture currently snaps to, shown during a gesture. */
+const guides = signal<Guides>(NO_GUIDES);
 
 interface Box {
   left: number;
@@ -55,10 +66,27 @@ export function PlacementOverlay({ frame }: { frame: RefObject<HTMLCanvasElement
     e.stopPropagation();
     const base = baseScale(project, current.image);
     const start = { placement: current.placement, unit: { width: current.image.width * base, height: current.image.height * base }, pointer: toProject(e) };
+    const snapDistance = (SNAP_PIXELS * project.width) / area.current!.getBoundingClientRect().width;
+    // The gesture follows a virtual pointer that moves slower while Ctrl is held, so toggling Ctrl mid-drag doesn't jump.
+    let pointer = start.pointer;
+    let last = start.pointer;
     trackPointer(
       e,
-      (move) => setDraft({ placement: applyGesture(gesture, start, toProject(move), move.shiftKey) }),
-      () => void commitDraft(),
+      (move) => {
+        const now = toProject(move);
+        const fine = isFine(move);
+        const speed = fine ? FINE : 1;
+        pointer = { x: pointer.x + (now.x - last.x) * speed, y: pointer.y + (now.y - last.y) * speed };
+        last = now;
+        const placement = applyGesture(gesture, start, pointer, move.shiftKey);
+        const snapped = fine ? { placement, guides: NO_GUIDES } : snapPlacement(gesture, placement, start.unit, project, snapDistance);
+        guides.value = snapped.guides;
+        setDraft({ placement: snapped.placement });
+      },
+      () => {
+        guides.value = NO_GUIDES;
+        void commitDraft();
+      },
     );
   };
 
@@ -66,7 +94,7 @@ export function PlacementOverlay({ frame }: { frame: RefObject<HTMLCanvasElement
     const current = shownLayer.value;
     if (!current) return;
     e.preventDefault();
-    setDraft({ placement: scaleBy(current.placement, Math.exp(-e.deltaY * 0.002)) });
+    setDraft({ placement: scaleBy(current.placement, Math.exp(-e.deltaY * 0.002 * (isFine(e) ? FINE : 1))) });
     clearTimeout(wheelTimer);
     wheelTimer = setTimeout(() => void commitDraft(), WHEEL_COMMIT_DELAY);
   };
@@ -79,9 +107,11 @@ export function PlacementOverlay({ frame }: { frame: RefObject<HTMLCanvasElement
   return (
     <div class="placement" ref={area} style={{ left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` }}>
       {drafting && <DraftCanvas layer={layer} />}
+      {guides.value.x !== null && <div class="placement-guide vertical" style={{ left: percent(guides.value.x, project.width) }} />}
+      {guides.value.y !== null && <div class="placement-guide horizontal" style={{ top: percent(guides.value.y, project.height) }} />}
       <div
         class="placement-box"
-        title="Drag to move, wheel to scale; corners keep the ratio, edges stretch one axis"
+        title="Drag to move, wheel to scale; corners keep the ratio, edges stretch one axis. Snaps to the frame's edges and center; hold Ctrl for fine control without snapping"
         style={{
           left: percent(x - size.width / 2, project.width),
           top: percent(y - size.height / 2, project.height),

@@ -18,8 +18,11 @@ await $`bun build ${root}index.html --outdir ${work}dist --minify`.quiet();
 // A: H.264 with B-frames + AAC, 3 s. B: VP9 + Opus, 2 s. Both 16:9 sources into a 320×180 project.
 const clipA = `${work}a.mp4`;
 const clipB = `${work}b.webm`;
+// C: dropped on the new-project dialog, which should take over its size and NTSC frame rate.
+const clipC = `${work}c.mp4`;
 await $`ffmpeg -v error -y -f lavfi -i testsrc2=size=640x360:rate=30:duration=3 -f lavfi -i sine=frequency=440:duration=3 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest ${clipA}`;
 await $`ffmpeg -v error -y -f lavfi -i mandelbrot=size=640x360:rate=30,trim=duration=2 -f lavfi -i sine=frequency=660:duration=2 -c:v libvpx-vp9 -b:v 1M -c:a libopus -shortest ${clipB}`;
+await $`ffmpeg -v error -y -f lavfi -i testsrc2=size=352x288:rate=30000/1001:duration=1 -c:v libx264 -pix_fmt yuv420p ${clipC}`;
 
 const server = Bun.serve({
   port: 0,
@@ -40,11 +43,15 @@ function findChromium(): string {
 }
 
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--autoplay-policy=no-user-gesture-required"] });
-const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true });
 const problems: string[] = [];
-page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
-page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
-page.on("response", (r) => r.status() >= 400 && problems.push(`HTTP ${r.status()} ${r.url()}`));
+const openPage = async () => {
+  const opened = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true });
+  opened.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
+  opened.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
+  opened.on("response", (r) => r.status() >= 400 && problems.push(`HTTP ${r.status()} ${r.url()}`));
+  return opened;
+};
+const page = await openPage();
 
 const step = async (label: string, action: () => Promise<unknown>) => {
   process.stdout.write(`• ${label}… `);
@@ -136,8 +143,16 @@ try {
       await settled();
     };
     const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    const position = async () => [Number(await field("X").inputValue()), Number(await field("Y").inputValue())];
     const center = middle((await page.locator(".placement-box").boundingBox())!);
-    await drag(center, { x: center.x + 40, y: center.y + 10 });
+    await drag(center, { x: center.x + 3, y: center.y + 2 });
+    if ((await position()).join() !== "160,90") throw new Error(`a small move didn't snap back to the center: ${await position()}`);
+    await page.keyboard.down("Control");
+    await drag(center, { x: center.x + 20, y: center.y });
+    await page.keyboard.up("Control");
+    const [fineX] = await position();
+    if (!(fineX! > 160 && fineX! < 170)) throw new Error(`a Ctrl move should move slowly without snapping: X = ${fineX}`);
+    await drag(center, { x: center.x + 40, y: center.y + 30 });
     if (Number(await field("X").inputValue()) <= 160) throw new Error(`picture didn't move: X = ${await field("X").inputValue()}`);
 
     const pivot = middle((await page.locator(".placement-box").boundingBox())!);
@@ -167,9 +182,13 @@ try {
     await press("ArrowLeft", 200);
     await press(" ");
     await page.waitForTimeout(1500);
-    await press(" ");
+    await press("Enter");
     const reached = await frameReadout();
     if (reached < 20) throw new Error(`playback only reached frame ${reached}`);
+    await press(" ");
+    await page.waitForTimeout(500);
+    await press(" ");
+    if ((await frameReadout()) !== reached) throw new Error(`stopping should return to frame ${reached}, at ${await frameReadout()}`);
   });
   await page.screenshot({ path: `${work}editor.png` });
 
@@ -202,6 +221,19 @@ try {
     await page.mouse.move(edgeX - 10 * scale, y, { steps: 5 });
     await page.mouse.up();
     await page.waitForFunction(() => document.querySelector(".lane.output .lane-meta")?.textContent?.startsWith("159 fr"));
+  });
+  await step("a scrub on a source lane that drifts down stays a scrub", async () => {
+    const source = (await page.locator(".lane.source >> nth=0 >> canvas").boundingBox())!;
+    const target = (await page.locator("canvas[data-lane=output]").boundingBox())!;
+    const length = await page.locator(".lane.output .lane-meta").textContent();
+    await page.mouse.move(source.x + 20, source.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(source.x + 80, source.y + 25, { steps: 5 });
+    await page.mouse.move(source.x + 100, target.y + 40, { steps: 10 });
+    const ghost = await page.locator(".drag-ghost").count();
+    await page.mouse.up();
+    if (ghost) throw new Error("the scrub turned into a drag");
+    if ((await page.locator(".lane.output .lane-meta").textContent()) !== length) throw new Error("the scrub changed the output");
   });
   await step("drag a clip A frame onto output frame 120", async () => {
     const source = (await page.locator(".lane.source >> nth=0 >> canvas").boundingBox())!;
@@ -238,8 +270,32 @@ try {
     if (Math.abs(fitted.value - fitted.min) > 1e-6 || (await timelineOverflows())) throw new Error(`zooming out didn't refit: ${JSON.stringify(fitted)}`);
   });
   await page.screenshot({ path: `${work}editor-after-drag.png` });
+  await step("drop a 29.97 fps video on the new-project dialog", async () => {
+    const fresh = await openPage();
+    await fresh.goto(`http://localhost:${server.port}${base}`);
+    const bytes = [...new Uint8Array(await Bun.file(clipC).arrayBuffer())];
+    const dataTransfer = await fresh.evaluateHandle((bytes) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(bytes)], "c.mp4", { type: "video/mp4" }));
+      return transfer;
+    }, bytes);
+    await fresh.dispatchEvent(".dialog-backdrop", "drop", { dataTransfer });
+    await fresh.waitForSelector(".drop-source strong");
+    const form = await fresh.evaluate(() => ({
+      width: document.querySelector<HTMLInputElement>("input[type=number]")!.value,
+      height: document.querySelectorAll<HTMLInputElement>("input[type=number]")[1]!.value,
+      fps: document.querySelectorAll<HTMLSelectElement>("select")[1]!.selectedOptions[0]!.textContent,
+    }));
+    if (form.width !== "352" || form.height !== "288" || form.fps !== "29.97 fps (from video)") throw new Error(`form after drop: ${JSON.stringify(form)}`);
+    await fresh.screenshot({ path: `${work}new-project-drop.png` });
+    await fresh.click("button[type=submit]");
+    await fresh.waitForFunction(() => document.querySelector(".lane.output .lane-meta")?.textContent?.startsWith("30 fr"), null, { timeout: 60_000 });
+    const info = await fresh.locator(".project-info").textContent();
+    if (!info?.startsWith("352×288 · 29.97 fps")) throw new Error(`project info: ${info}`);
+    await fresh.close();
+  });
   if (problems.length) throw new Error(problems.join("\n"));
-  console.log(`\nAll checks passed. Screenshots: ${work}placement.png, ${work}editor.png, ${work}editor-after-drag.png`);
+  console.log(`\nAll checks passed. Screenshots: ${work}placement.png, ${work}editor.png, ${work}editor-after-drag.png, ${work}new-project-drop.png`);
 } catch (error) {
   await page.screenshot({ path: `${work}failure.png` }).catch(() => undefined);
   console.error(`\n${error instanceof Error ? error.message : error}\n${problems.join("\n")}\nScreenshot: ${work}failure.png`);

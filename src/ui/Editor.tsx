@@ -1,13 +1,14 @@
 import { useEffect } from "preact/hooks";
+import { formatFps } from "../media/probe.ts";
 import { deleteKeyframe, importFiles, makeKeyframe, setMarks } from "../state/actions.ts";
 import { canRedo, canUndo, redo, undo } from "../state/history.ts";
 import { exportProject } from "../state/project.ts";
 import { busy, clipById, layout, notice, playhead, setHead, settings, view } from "../state/store.ts";
 import { ContextMenu } from "./ContextMenu.tsx";
 import { drag } from "./dnd.ts";
-import { download, pickFiles, VIDEO_TYPES } from "./files.ts";
+import { download, droppedVideos, pickFiles, VIDEO_TYPES } from "./files.ts";
 import { Inspector } from "./Inspector.tsx";
-import { togglePlay } from "./playback.ts";
+import { togglePause, togglePlay } from "./playback.ts";
 import { Preview } from "./Preview.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { fitZoom, maxZoom, pxPerFrame, setZoom } from "./timelineState.ts";
@@ -21,7 +22,7 @@ export function Editor() {
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
-    const files = [...(e.dataTransfer?.files ?? [])].filter((file) => file.type.startsWith("video/") || /\.(mkv|webm|mov|mp4|m4v|ts)$/i.test(file.name));
+    const files = droppedVideos(e);
     if (files.length) void importFiles(files);
   };
 
@@ -35,7 +36,7 @@ export function Editor() {
       <header class="toolbar">
         <strong class="brand">datamosh</strong>
         <span class="project-info">
-          {project.width}×{project.height} · {project.fps} fps · {project.scale}
+          {project.width}×{project.height} · {formatFps(project.fps)} fps · {project.scale}
         </span>
         <button onClick={async () => importFiles(await pickFiles(VIDEO_TYPES, true))}>Import video…</button>
         <button onClick={undo} disabled={!canUndo()} title="Undo (Ctrl+Z)">
@@ -107,6 +108,8 @@ function shortcut(e: KeyboardEvent): (() => void) | null {
   switch (key) {
     case " ":
       return togglePlay;
+    case "enter":
+      return togglePause;
     case "arrowleft":
       return () => setHead(lane, e.shiftKey ? adjacentKeyframe(-1) : playhead.value - 1);
     case "arrowright":
