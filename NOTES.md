@@ -30,3 +30,7 @@ Deleting an IDR or duplicating a P-frame leaves a `frame_num` gap. ffmpeg's deco
 The targeted event types (`TargetedPointerEvent`, `TargetedMouseEvent`, …) are exported from the `preact` package root, no longer from the `JSX` namespace.
 
 Numeric `style` values get no `px` suffix: `setStyle` assigns `style[key] = value` as is, so `style={{ width: 300 }}` is silently ignored by the browser. Lengths must be strings (`` `${n}px` ``). Unitless properties and custom properties (`--hue`) are unaffected.
+
+## Videos in the README
+
+GitHub strips a `<video>` tag that points at a file committed to the repo (its Markdown API renders `<video src="assets/demo.mp4">` as an empty `<p>`). A player only shows up for a video dragged into the README editor on github.com, which uploads it and inserts its URL. `assets/` holds the source videos outside `public/`, so the build doesn't deploy them to Pages.

@@ -1,5 +1,7 @@
 # web-datamosh
 
+![The Datamosh editor: a moshed output frame beside its source clip, above a timeline of I- and P-frames.](public/og.jpeg)
+
 Online video datamoshing in your browser: import videos, see their I/P frames, and delete, bloom or swap keyframes between clips. The export is an MP4 with the mosh baked into a valid H.264 stream, so it plays the same in every player.
 
 Runs entirely locally client-side on WebCodecs (Chromium first; Firefox and Safari best-effort).
