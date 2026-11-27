@@ -124,6 +124,45 @@ try {
     await page.click(".lane.output .lane-label");
     await page.waitForFunction(() => document.querySelector(".inspector .kind")?.textContent?.startsWith("I"));
   });
+  await step("move, rotate, stretch and fade the inserted keyframe's picture", async () => {
+    const units: Record<string, string> = { X: "px", Y: "px", "Scale X": "%", "Scale Y": "%", Rotation: "°", Opacity: "%" };
+    const field = (label: string) => page.locator(".placement-controls").getByRole("spinbutton", { name: `${label} ${units[label]}`, exact: true });
+    const settled = () => page.waitForFunction(() => !document.querySelector(".placement-draft"));
+    const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 5 });
+      await page.mouse.up();
+      await settled();
+    };
+    const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    const center = middle((await page.locator(".placement-box").boundingBox())!);
+    await drag(center, { x: center.x + 40, y: center.y + 10 });
+    if (Number(await field("X").inputValue()) <= 160) throw new Error(`picture didn't move: X = ${await field("X").inputValue()}`);
+
+    const pivot = middle((await page.locator(".placement-box").boundingBox())!);
+    await page.keyboard.down("Shift");
+    await drag(middle((await page.locator(".placement-rotate").boundingBox())!), { x: pivot.x + 100, y: pivot.y });
+    await page.keyboard.up("Shift");
+    if (Number(await field("Rotation").inputValue()) !== 90) throw new Error(`expected 90° snapped, got ${await field("Rotation").inputValue()}`);
+
+    await field("Scale X").fill("150");
+    await field("Scale X").press("Enter");
+    await field("Opacity").fill("50");
+    await field("Opacity").press("Enter");
+    await page.click(".placement-controls button:has-text('Clip frame')");
+    await page.waitForSelector(".placement-controls button.selected:has-text('Clip frame')");
+    await settled();
+    if ((await field("Scale X").inputValue()) !== "150" || (await field("Scale Y").inputValue()) !== "100") throw new Error("scale X/Y not independent");
+
+    await page.click(".lane.output .lane-label");
+    await press("Control+z");
+    await page.waitForSelector(".placement-controls button.selected:has-text('Black')");
+    await press("Control+Shift+z");
+    await page.waitForSelector(".placement-controls button.selected:has-text('Clip frame')");
+    if (!(await page.locator(".inspector .kind").textContent())?.startsWith("I")) throw new Error("placed frame is no longer a keyframe");
+    await page.screenshot({ path: `${work}placement.png` });
+  });
   await step("play the output", async () => {
     await press("ArrowLeft", 200);
     await press(" ");
@@ -200,7 +239,7 @@ try {
   });
   await page.screenshot({ path: `${work}editor-after-drag.png` });
   if (problems.length) throw new Error(problems.join("\n"));
-  console.log(`\nAll checks passed. Screenshots: ${work}editor.png, ${work}editor-after-drag.png`);
+  console.log(`\nAll checks passed. Screenshots: ${work}placement.png, ${work}editor.png, ${work}editor-after-drag.png`);
 } catch (error) {
   await page.screenshot({ path: `${work}failure.png` }).catch(() => undefined);
   console.error(`\n${error instanceof Error ? error.message : error}\n${problems.join("\n")}\nScreenshot: ${work}failure.png`);

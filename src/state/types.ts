@@ -58,10 +58,39 @@ export interface ClipImport {
   progress: number;
 }
 
-export type Edit =
-  | { kind: "delete" }
-  | { kind: "duplicate"; count: number }
-  | { kind: "keyframe"; frame: EncodedFrame; thumb: ImageBitmap; label: string };
+/** Where an inserted picture sits in the frame: center in project pixels, scale relative to the project's fit/fill scale, clockwise rotation in degrees. */
+export interface Placement {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
+  rotation: number;
+}
+
+/** What shows behind an inserted picture: black, or the clean picture of the frame it replaces. */
+export type Backdrop = "black" | "frame";
+
+/** The picture an inserted keyframe is composed from, kept so it can be placed again. */
+export interface KeyframeLayer {
+  image: ImageBitmap;
+  placement: Placement;
+  /** 0–1, the picture's alpha over the backdrop. */
+  opacity: number;
+  backdrop: Backdrop;
+  /** The replaced frame's clean picture, decoded the first time the "frame" backdrop is chosen. */
+  backdropFrame?: ImageBitmap;
+}
+
+export interface KeyframeEdit {
+  kind: "keyframe";
+  frame: EncodedFrame;
+  thumb: ImageBitmap;
+  label: string;
+  /** Present when the keyframe is a positionable picture (an image or another clip's frame). */
+  layer?: KeyframeLayer;
+}
+
+export type Edit = { kind: "delete" } | { kind: "duplicate"; count: number } | KeyframeEdit;
 
 /** A source range `[in, out)` placed on the output track; edits are keyed by source frame index. */
 export interface Segment {

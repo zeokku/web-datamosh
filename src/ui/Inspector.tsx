@@ -1,9 +1,12 @@
 import { useState } from "preact/hooks";
 import type { FrameKind } from "../h264/frame.ts";
 import { addSegment, duplicateFrame, frameTarget, markedRange, replaceWithClipFrame, restoreFrame, setMarks } from "../state/actions.ts";
-import { clipById, headOf, layout, output, playhead, view } from "../state/store.ts";
-import type { Edit, SourceClip } from "../state/types.ts";
+import { defaultPlacement } from "../media/draw.ts";
+import { clipById, headOf, layout, output, playhead, settings, view } from "../state/store.ts";
+import type { Backdrop, Edit, Placement, SourceClip } from "../state/types.ts";
 import { frameActions } from "./frameActions.ts";
+import { wrapDegrees } from "./gesture.ts";
+import { applyChange, commitDraft, setDraft, shownLayer } from "./placement.ts";
 
 const KIND_LABELS: Record<FrameKind, string> = { idr: "I (keyframe)", i: "I (non-IDR)", p: "P (motion)", b: "B" };
 
@@ -56,6 +59,7 @@ function OutputInspector() {
           ))}
       </div>
       {frame.frame.kind !== "idr" && <BloomControl key={index} index={index} current={frame.copies} />}
+      <PlacementControls />
       <EditList segmentId={span.segment.id} />
       <Legend />
     </>
@@ -72,6 +76,80 @@ function BloomControl({ index, current }: { index: number; current: number }) {
       </label>
       <button onClick={() => duplicateFrame(index, count)}>Apply</button>
     </div>
+  );
+}
+
+const BACKDROPS: [Backdrop, string][] = [
+  ["black", "Black"],
+  ["frame", "Clip frame"],
+];
+
+/** Position, scale, rotation, opacity and backdrop of a positionable keyframe's picture. */
+function PlacementControls() {
+  const [linked, setLinked] = useState(false);
+  const layer = shownLayer.value;
+  if (!layer) return null;
+  const { placement, opacity, backdrop } = layer;
+  const place = (change: Partial<Placement>) => applyChange({ placement: { ...placement, ...change } });
+  const scaleX = (value: number) => place(linked ? { scaleX: value, scaleY: (placement.scaleY * value) / placement.scaleX } : { scaleX: value });
+  const scaleY = (value: number) => place(linked ? { scaleY: value, scaleX: (placement.scaleX * value) / placement.scaleY } : { scaleY: value });
+  const percent = (apply: (value: number) => void) => (value: number) => value > 0 && apply(value / 100);
+
+  return (
+    <div class="placement-controls">
+      <h3>Picture placement</h3>
+      <div class="fields">
+        <NumberField label="X" unit="px" value={placement.x} onCommit={(x) => place({ x })} />
+        <NumberField label="Y" unit="px" value={placement.y} onCommit={(y) => place({ y })} />
+        <NumberField label="Scale X" unit="%" value={placement.scaleX * 100} onCommit={percent(scaleX)} />
+        <NumberField label="Scale Y" unit="%" value={placement.scaleY * 100} onCommit={percent(scaleY)} />
+      </div>
+      <label class="check">
+        <input type="checkbox" checked={linked} onChange={(e) => setLinked(e.currentTarget.checked)} /> Keep X/Y scale ratio
+      </label>
+      <div class="fields">
+        <NumberField label="Rotation" unit="°" value={placement.rotation} onCommit={(rotation) => place({ rotation: wrapDegrees(rotation) })} />
+        <NumberField label="Opacity" unit="%" value={opacity * 100} onCommit={(value) => applyChange({ opacity: Math.min(1, Math.max(0, value / 100)) })} />
+      </div>
+      <input
+        type="range"
+        class="opacity"
+        aria-label="Opacity"
+        min={0}
+        max={100}
+        value={opacity * 100}
+        onInput={(e) => setDraft({ opacity: Number(e.currentTarget.value) / 100 })}
+        onChange={() => void commitDraft()}
+      />
+      <div class="row">
+        <span class="label">Behind</span>
+        {BACKDROPS.map(([value, label]) => (
+          <button key={value} class={backdrop === value ? "selected" : ""} onClick={() => applyChange({ backdrop: value })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <button onClick={() => applyChange({ placement: defaultPlacement(settings.value!), opacity: 1 })}>Reset placement</button>
+    </div>
+  );
+}
+
+function NumberField({ label, unit, value, onCommit }: { label: string; unit: string; value: number; onCommit: (value: number) => void }) {
+  return (
+    <label>
+      <span>
+        {label} <span class="unit">{unit}</span>
+      </span>
+      <input
+        type="number"
+        step="any"
+        value={Math.round(value * 10) / 10}
+        onChange={(e) => {
+          const next = e.currentTarget.valueAsNumber;
+          if (Number.isFinite(next)) onCommit(next);
+        }}
+      />
+    </label>
   );
 }
 

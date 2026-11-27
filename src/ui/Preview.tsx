@@ -1,8 +1,9 @@
-import type { RefObject } from "preact";
+import type { ComponentChildren, RefObject } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { busy, laneLength, playhead, playing, setHead, settings, sourceClip, view } from "../state/store.ts";
 import type { View } from "../state/types.ts";
 import { attachPreview, selectLane, togglePlay } from "./playback.ts";
+import { PlacementOverlay } from "./PlacementOverlay.tsx";
 
 const formatTime = (frame: number, fps: number) => {
   const seconds = frame / fps;
@@ -23,7 +24,9 @@ export function Preview() {
   return (
     <section class="preview">
       <div class="preview-panes">
-        <Pane canvas={outputCanvas} lane={{ lane: "output" }} label="Output (moshed)" />
+        <Pane canvas={outputCanvas} lane={{ lane: "output" }} label="Output (moshed)">
+          <PlacementOverlay frame={outputCanvas} />
+        </Pane>
         <Pane canvas={sourceCanvas} lane={clip && { lane: "clip", clipId: clip.id }} label={clip ? `Source: ${clip.name}` : "No source clip"} />
         {busy.value && <div class="busy">{busy.value}</div>}
       </div>
@@ -46,13 +49,14 @@ export function Preview() {
   );
 }
 
-function Pane({ canvas, lane, label }: { canvas: RefObject<HTMLCanvasElement | null>; lane: View | null; label: string }) {
+function Pane({ canvas, lane, label, children }: { canvas: RefObject<HTMLCanvasElement | null>; lane: View | null; label: string; children?: ComponentChildren }) {
   const project = settings.value!;
   const current = view.value;
   const active = lane !== null && (lane.lane === "output" ? current.lane === "output" : current.lane === "clip" && current.clipId === lane.clipId);
   return (
     <div class={`preview-stage${active ? " active" : ""}`} onClick={() => lane && !active && selectLane(lane)}>
       <canvas ref={canvas} width={project.width} height={project.height} style={{ aspectRatio: `${project.width} / ${project.height}` }} />
+      {children}
       <span class="pane-label" title={label}>
         {label}
       </span>

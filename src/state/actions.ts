@@ -1,11 +1,11 @@
 import { isKeyframe, type OutputFrame, type SegmentSpan } from "../engine/layout.ts";
 import { decodeFrame } from "../media/decode.ts";
-import { imageFrame, thumbnail } from "../media/draw.ts";
+import { frameBitmap, layerFrame, newLayer, thumbnail } from "../media/draw.ts";
 import { encodeKeyframe } from "../media/encoder.ts";
 import { importClip } from "../media/normalize.ts";
 import { commit } from "./history.ts";
 import { clipById, clips, codec, imports, layout, notify, output, settings, view, withBusy } from "./store.ts";
-import type { Edit, Marks, Segment, SourceClip } from "./types.ts";
+import type { Edit, KeyframeEdit, KeyframeLayer, Marks, Segment, SourceClip } from "./types.ts";
 
 const required = <T>(value: T | null, what: string): T => {
   if (value === null) throw new Error(`No ${what} yet.`);
@@ -124,36 +124,84 @@ export function restoreFrame(segmentId: string, source: number): void {
 export async function makeKeyframe(index: number): Promise<void> {
   const target = frameTarget(index);
   if (!target) return;
-  await replaceWithClipFrame(index, target.clip.id, target.frame.source, "Keyframe");
+  await insertKeyframe(target, "Keyframe", () => decodeFrame(required(codec.value, "encoder"), target.clip.frames, target.frame.source));
 }
 
-/** Replaces an output frame with a keyframe made from any frame of any clip. */
-export async function replaceWithClipFrame(index: number, clipId: string, source: number, label?: string): Promise<void> {
+/** Replaces an output frame with a positionable keyframe made from any frame of any clip. */
+export async function replaceWithClipFrame(index: number, clipId: string, source: number): Promise<void> {
   const target = frameTarget(index);
   const clip = clipById(clipId);
   if (!target || !clip) return;
+  await insertKeyframe(target, `${clip.name} #${source}`, async () => {
+    const image = await frameBitmap(await decodeFrame(required(codec.value, "encoder"), clip.frames, source));
+    return newLayer(image, required(settings.value, "project"));
+  });
+}
+
+/** Replaces an output frame with a positionable keyframe made from an image file. */
+export async function replaceWithImage(index: number, file: File): Promise<void> {
+  const target = frameTarget(index);
+  if (!target) return;
+  await insertKeyframe(target, file.name, async () => newLayer(await createImageBitmap(file), required(settings.value, "project")));
+}
+
+/** Encodes a picture (fixed pixels, or a layer that stays positionable) as the keyframe edit of the target frame. */
+async function insertKeyframe(target: FrameTarget, label: string, picture: () => Promise<VideoFrame | KeyframeLayer>): Promise<void> {
   await withBusy("Encoding keyframe…", async () => {
-    const pixels = await decodeFrame(required(codec.value, "encoder"), clip.frames, source);
-    const edit = await keyframeEdit(pixels, label ?? `${clip.name} #${source}`);
+    const result = await picture();
+    const edit = result instanceof VideoFrame ? await keyframeEdit(result, label) : await layerEdit(result, label);
     setEdit(target.span.segment.id, target.frame.source, edit);
   });
 }
 
-export async function replaceWithImage(index: number, file: File): Promise<void> {
-  const target = frameTarget(index);
-  if (!target) return;
-  await withBusy("Encoding keyframe…", async () => {
-    const pixels = await imageFrame(file, required(settings.value, "project"));
-    setEdit(target.span.segment.id, target.frame.source, await keyframeEdit(pixels, file.name));
-  });
+export type LayerChange = Partial<Pick<KeyframeLayer, "placement" | "opacity" | "backdrop">>;
+
+/** The positionable keyframe edit at a segment's source frame, if there is one. */
+export function layerEditAt(segmentId: string, source: number): (KeyframeEdit & { layer: KeyframeLayer }) | null {
+  const edit = output.value.find((s) => s.id === segmentId)?.edits[source];
+  return edit?.kind === "keyframe" && edit.layer ? { ...edit, layer: edit.layer } : null;
 }
 
+/** Latest `updateLayer` request per frame, so a slow encode can't overwrite a newer placement. */
+const layerRequests = new Map<string, number>();
+
+/** Places a positionable keyframe's picture again and re-encodes it, as one undo step. */
+export async function updateLayer(segmentId: string, source: number, change: LayerChange): Promise<void> {
+  const current = layerEditAt(segmentId, source);
+  if (!current) return;
+  const key = `${segmentId}:${source}`;
+  const request = (layerRequests.get(key) ?? 0) + 1;
+  layerRequests.set(key, request);
+  try {
+    const layer = { ...current.layer, ...change };
+    if (layer.backdrop === "frame" && !layer.backdropFrame) layer.backdropFrame = await cleanFrame(segmentId, source);
+    const edit = await layerEdit(layer, current.label);
+    // Skip if a newer request was made, or the edit was restored or replaced (undo, restore) meanwhile.
+    if (layerRequests.get(key) !== request || layerEditAt(segmentId, source)?.layer.image !== current.layer.image) return;
+    setEdit(segmentId, source, edit);
+  } catch (error) {
+    notify(error instanceof Error ? error.message : String(error), true);
+  }
+}
+
+/** The clean picture of a segment's source frame, for the "frame" backdrop. */
+async function cleanFrame(segmentId: string, source: number): Promise<ImageBitmap> {
+  const clip = clipById(output.value.find((s) => s.id === segmentId)?.clipId ?? "");
+  if (!clip) throw new Error("The segment's clip is gone.");
+  return frameBitmap(await decodeFrame(required(codec.value, "encoder"), clip.frames, source));
+}
+
+const layerEdit = (layer: KeyframeLayer, label: string): Promise<KeyframeEdit> => {
+  const project = required(settings.value, "project");
+  return keyframeEdit(layerFrame(project, layer), label, layer);
+};
+
 /** Encodes `pixels` as a keyframe edit and closes the frame. */
-async function keyframeEdit(pixels: VideoFrame, label: string): Promise<Edit> {
+async function keyframeEdit(pixels: VideoFrame, label: string, layer?: KeyframeLayer): Promise<KeyframeEdit> {
   try {
     const thumb = await thumbnail(pixels, required(settings.value, "project"));
     const frame = await encodeKeyframe(required(codec.value, "encoder"), pixels);
-    return { kind: "keyframe", frame, thumb, label };
+    return { kind: "keyframe", frame, thumb, label, ...(layer && { layer }) };
   } finally {
     pixels.close();
   }

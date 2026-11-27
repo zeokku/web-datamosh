@@ -4,6 +4,10 @@
 
 Splicing a keyframe from one video into another only decodes if both streams share one SPS/PPS: P-frames are parsed against the active headers (`log2_max_frame_num`, POC type, reference count, entropy mode). The browser encoder can't reproduce a foreign encoder's headers, so all clips and all inserted keyframes are encoded by one WebCodecs encoder config per project. `assertSameHeaders` checks every encode against the project's `avcC`. Keyframe replacement works from pixels: the source frame (or an image) is decoded and encoded again as an IDR with that config.
 
+## Positionable keyframe pictures
+
+Keyframes from an image or another clip's frame keep their source picture (full resolution) in `edit.layer` with its placement, opacity and backdrop. Each change recomposes the pixels and encodes a new IDR with the project's encoder, so placement never breaks the shared SPS/PPS. While a gesture is in progress, the output pane draws the composite itself (`placementDraft`, `drawLayer`) instead of encoding on every pointer move, and it keeps doing so until the encode lands so the picture doesn't jump back. Wheel scaling commits after a 300 ms pause, so one wheel spin is one undo step. "Make keyframe" and clean-cut keyframes have no layer: they are the clip's own frame, and there's nothing to position.
+
 ## frame_num renumbering is required, not cosmetic
 
 Deleting an IDR or duplicating a P-frame leaves a `frame_num` gap. ffmpeg's decoder then silently drops frames (21 of 29 decoded in the `h264.test.ts` case) and logs "Frame num gap" only at `-v debug`. `src/h264/renumber.ts` rewrites `frame_num` and `pic_order_cnt_lsb` in place (both fixed-width), so the edited stream is spec-valid and decodes identically everywhere. This is why export is a plain remux.

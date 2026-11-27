@@ -9,6 +9,7 @@ import { drag, endDrag, moveDrag, startDrag } from "./dnd.ts";
 import { COLORS, drawDeletion, drawFrames, drawPlayhead, drawRange, frameX, type Viewport } from "./lane.ts";
 import { selectLane } from "./playback.ts";
 import { menu } from "./menuState.ts";
+import { trackPointer } from "./pointer.ts";
 import { contentWidth, LABEL_WIDTH, pxPerFrame, scrollX, setZoom, trackWidth } from "./timelineState.ts";
 
 const SOURCE_HEIGHT = 58;
@@ -102,22 +103,6 @@ const frameAtPointer = (e: { offsetX: number }): number => (e.offsetX + scrollX.
 
 /** Frame under a pointer event that may have been dispatched to another element (pointer capture, window). */
 const frameAtClientX = (canvas: HTMLCanvasElement, clientX: number): number => Math.floor((clientX - canvas.getBoundingClientRect().left + scrollX.value) / pxPerFrame.value);
-
-/** Routes pointer moves and release to callbacks while the button is held, even outside the element. */
-function trackPointer(e: TargetedPointerEvent<HTMLElement>, onMove: (e: PointerEvent) => void, onUp: (e: PointerEvent) => void): void {
-  const element = e.currentTarget;
-  element.setPointerCapture(e.pointerId);
-  const move = (event: PointerEvent) => onMove(event);
-  const up = (event: PointerEvent) => {
-    element.removeEventListener("pointermove", move);
-    element.removeEventListener("pointerup", up);
-    element.removeEventListener("pointercancel", up);
-    onUp(event);
-  };
-  element.addEventListener("pointermove", move);
-  element.addEventListener("pointerup", up);
-  element.addEventListener("pointercancel", up);
-}
 
 function Ruler() {
   const draw = (v: Viewport) => {
