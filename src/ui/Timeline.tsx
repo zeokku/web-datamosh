@@ -2,13 +2,13 @@ import { useSignalEffect } from "@preact/signals";
 import type { TargetedMouseEvent, TargetedPointerEvent } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { markedRange, removeClip, trimSegment } from "../state/actions.ts";
-import { clipById, clips, draftOutput, headOf, imports, layout, output, playhead, pxPerFrame, setHead, settings, view } from "../state/store.ts";
+import { clipById, clips, draftOutput, headOf, imports, layout, output, playhead, setHead, settings, view } from "../state/store.ts";
 import type { ClipImport, View } from "../state/types.ts";
 import { drag, endDrag, moveDrag, startDrag } from "./dnd.ts";
 import { COLORS, drawDeletion, drawFrames, drawPlayhead, drawRange, frameX, type Viewport } from "./lane.ts";
 import { selectLane } from "./playback.ts";
 import { menu } from "./menuState.ts";
-import { LABEL_WIDTH, scrollX, trackWidth } from "./timelineState.ts";
+import { contentWidth, LABEL_WIDTH, pxPerFrame, scrollX, setZoom, trackWidth } from "./timelineState.ts";
 
 const SOURCE_HEIGHT = 58;
 const OUTPUT_HEIGHT = 78;
@@ -18,15 +18,8 @@ const HEADER_HEIGHT = 16;
 const DRAG_THRESHOLD = 18;
 const EDGE_GRAB = 6;
 
-const MIN_ZOOM = 0.25;
-const MAX_ZOOM = 32;
-
-export function setZoom(next: number, anchorX = trackWidth.value / 2): void {
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
-  const frame = (scrollX.value + anchorX) / pxPerFrame.value;
-  pxPerFrame.value = zoom;
-  scrollX.value = Math.max(0, frame * zoom - anchorX);
-}
+/** Wheel delta in pixels; Firefox reports mouse wheels in lines. */
+const wheelPixels = (e: WheelEvent): number => (e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaY);
 
 export function Timeline() {
   const scroller = useRef<HTMLDivElement>(null);
@@ -36,9 +29,10 @@ export function Timeline() {
     const observer = new ResizeObserver(() => (trackWidth.value = Math.max(100, element.clientWidth - LABEL_WIDTH)));
     observer.observe(element);
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (!e.altKey && !e.ctrlKey && !e.metaKey) return;
+      // Also stops Firefox's Alt+wheel history navigation and the browser's Ctrl+wheel page zoom.
       e.preventDefault();
-      setZoom(pxPerFrame.value * Math.exp(-e.deltaY * 0.002), e.clientX - element.getBoundingClientRect().left - LABEL_WIDTH);
+      setZoom(pxPerFrame.value * Math.exp(-wheelPixels(e) * 0.002), e.clientX - element.getBoundingClientRect().left - LABEL_WIDTH);
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => {
@@ -53,12 +47,9 @@ export function Timeline() {
     if (element && Math.abs(element.scrollLeft - scrollX.value) > 1) element.scrollLeft = scrollX.value;
   });
 
-  const longest = Math.max(layout.value.frames.length, ...clips.value.map((clip) => clip.frames.length), 1);
-  const contentWidth = longest * pxPerFrame.value + trackWidth.value / 2;
-
   return (
     <div class="timeline" ref={scroller} onScroll={(e) => (scrollX.value = e.currentTarget.scrollLeft)}>
-      <div class="timeline-inner" style={{ width: LABEL_WIDTH + contentWidth }}>
+      <div class="timeline-inner" style={{ width: `${LABEL_WIDTH + contentWidth.value}px` }}>
         <Ruler />
         {clips.value.map((clip) => (
           <SourceLane key={clip.id} clipId={clip.id} />
@@ -240,7 +231,7 @@ function ImportLane({ item }: { item: ClipImport }) {
         <span class="lane-name">{item.name}</span>
         <span class="lane-meta">normalizing {Math.round(item.progress * 100)}%</span>
       </div>
-      <div class="import-progress" style={{ width: trackWidth.value }}>
+      <div class="import-progress" style={{ width: `${trackWidth.value}px` }}>
         <div style={{ width: `${item.progress * 100}%` }} />
       </div>
     </div>

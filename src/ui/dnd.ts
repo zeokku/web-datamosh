@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 import { addSegment, moveSegment, replaceWithClipFrame } from "../state/actions.ts";
-import { layout, pxPerFrame } from "../state/store.ts";
-import { scrollX } from "./timelineState.ts";
+import { layout } from "../state/store.ts";
+import { pxPerFrame, scrollX } from "./timelineState.ts";
 
 export type DragPayload =
   | { kind: "range"; clipId: string; start: number; end: number; label: string }

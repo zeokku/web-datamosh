@@ -23,3 +23,5 @@ Deleting an IDR or duplicating a P-frame leaves a `frame_num` gap. ffmpeg's deco
 ## Preact 11
 
 The targeted event types (`TargetedPointerEvent`, `TargetedMouseEvent`, …) are exported from the `preact` package root, no longer from the `JSX` namespace.
+
+Numeric `style` values get no `px` suffix: `setStyle` assigns `style[key] = value` as is, so `style={{ width: 300 }}` is silently ignored by the browser. Lengths must be strings (`` `${n}px` ``). Unitless properties and custom properties (`--hue`) are unaffected.

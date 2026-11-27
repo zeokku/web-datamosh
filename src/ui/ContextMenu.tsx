@@ -21,7 +21,7 @@ export function ContextMenu() {
   if (!open) return null;
 
   return (
-    <div class="context-menu" style={{ left: Math.min(open.x, innerWidth - 230), top: Math.min(open.y, innerHeight - 300) }}>
+    <div class="context-menu" style={{ left: `${Math.min(open.x, innerWidth - 230)}px`, top: `${Math.min(open.y, innerHeight - 300)}px` }}>
       <div class="menu-title">Output frame {open.index}</div>
       {frameActions(open.index).map((action) => (
         <button

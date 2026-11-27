@@ -5,6 +5,7 @@ import { $ } from "bun";
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { chromium } from "playwright-core";
+import { END_PADDING } from "../src/ui/timelineState.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const work = `${root}node_modules/.cache/e2e/`;
@@ -54,6 +55,17 @@ const frameReadout = async () => Number((await page.locator(".timecode").textCon
 const press = async (key: string, times = 1) => {
   for (let i = 0; i < times; i++) await page.keyboard.press(key);
 };
+/** Timeline scale while fitted: the longest lane spans the output canvas minus the end padding. */
+const fittedScale = async () => {
+  const width = (await page.locator("canvas[data-lane=output]").boundingBox())!.width;
+  const counts = await page.locator(".lane:not(.importing) .lane-meta").allTextContents();
+  return (width - END_PADDING) / Math.max(...counts.map((text) => Number.parseInt(text)));
+};
+const timelineOverflows = () => page.evaluate(() => {
+  const timeline = document.querySelector(".timeline")!;
+  return timeline.scrollWidth > timeline.clientWidth;
+});
+const zoomSlider = () => page.locator(".zoom input").evaluate((input: HTMLInputElement) => ({ value: Number(input.value), min: Number(input.min) }));
 
 try {
   await step("open app under subpath", () => page.goto(`http://localhost:${server.port}${base}`));
@@ -130,29 +142,49 @@ try {
   });
   await step("trim the end of segment B by dragging its edge", async () => {
     const box = (await page.locator("canvas[data-lane=output]").boundingBox())!;
-    const pxPerFrame = 6;
-    const edgeX = box.x + 169 * pxPerFrame - 1;
+    const scale = await fittedScale();
+    const edgeX = box.x + 169 * scale - 1;
     const y = box.y + box.height / 2;
     await page.mouse.move(edgeX, y);
     await page.mouse.down();
-    await page.mouse.move(edgeX - 30, y, { steps: 5 });
-    await page.mouse.move(edgeX - 60, y, { steps: 5 });
+    await page.mouse.move(edgeX - 5 * scale, y, { steps: 5 });
+    await page.mouse.move(edgeX - 10 * scale, y, { steps: 5 });
     await page.mouse.up();
     await page.waitForFunction(() => document.querySelector(".lane.output .lane-meta")?.textContent?.startsWith("159 fr"));
   });
   await step("drag a clip A frame onto output frame 120", async () => {
     const source = (await page.locator(".lane.source >> nth=0 >> canvas").boundingBox())!;
     const target = (await page.locator("canvas[data-lane=output]").boundingBox())!;
-    await page.mouse.move(source.x + 30 * 6 + 3, source.y + 20);
+    const scale = await fittedScale();
+    const sourceX = source.x + (30 + 0.5) * scale;
+    const targetX = target.x + (120 + 0.5) * scale;
+    await page.mouse.move(sourceX, source.y + 20);
     await page.mouse.down();
-    await page.mouse.move(source.x + 30 * 6 + 3, source.y + 60, { steps: 5 });
-    await page.mouse.move(target.x + 120 * 6 + 3, target.y + 40, { steps: 10 });
+    await page.mouse.move(sourceX, source.y + 60, { steps: 5 });
+    await page.mouse.move(targetX, target.y + 40, { steps: 10 });
     await page.mouse.up();
     await page.waitForFunction(() => document.querySelectorAll(".edit-list li").length > 0 || document.querySelector(".inspector h2"));
     await page.click(".lane.output .lane-label");
     await page.waitForFunction(() => !document.querySelector(".busy"));
-    await page.mouse.click(target.x + 120 * 6 + 3, target.y + 40);
+    await page.mouse.click(targetX, target.y + 40);
     await page.waitForFunction(() => document.querySelector(".inspector .kind")?.textContent?.startsWith("I"));
+  });
+  await step("zoom with Alt+wheel, then back out to fit", async () => {
+    if (await timelineOverflows()) throw new Error("the fitted timeline scrolls horizontally");
+    const target = (await page.locator("canvas[data-lane=output]").boundingBox())!;
+    await page.mouse.move(target.x + target.width / 2, target.y + 40);
+    await page.keyboard.down("Alt");
+    await page.mouse.wheel(0, -500);
+    await page.keyboard.up("Alt");
+    await page.waitForFunction(() => {
+      const timeline = document.querySelector(".timeline")!;
+      return timeline.scrollWidth > timeline.clientWidth;
+    });
+    const zoomed = await zoomSlider();
+    if (zoomed.value <= zoomed.min) throw new Error(`Alt+wheel didn't zoom in: ${JSON.stringify(zoomed)}`);
+    await press("-", 20);
+    const fitted = await zoomSlider();
+    if (Math.abs(fitted.value - fitted.min) > 1e-6 || (await timelineOverflows())) throw new Error(`zooming out didn't refit: ${JSON.stringify(fitted)}`);
   });
   await page.screenshot({ path: `${work}editor-after-drag.png` });
   if (problems.length) throw new Error(problems.join("\n"));

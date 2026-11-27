@@ -17,7 +17,6 @@ const heads = signal<Readonly<Record<string, number>>>({});
 export const playing = signal(false);
 export const busy = signal<string | null>(null);
 export const notice = signal<{ text: string; error: boolean } | null>(null);
-export const pxPerFrame = signal(6);
 
 export const clipById = (id: string): SourceClip | undefined => clips.value.find((clip) => clip.id === id);
 

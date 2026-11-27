@@ -2,14 +2,15 @@ import { useEffect } from "preact/hooks";
 import { deleteKeyframe, importFiles, makeKeyframe, setMarks } from "../state/actions.ts";
 import { canRedo, canUndo, redo, undo } from "../state/history.ts";
 import { exportProject } from "../state/project.ts";
-import { busy, clipById, layout, notice, playhead, pxPerFrame, setHead, settings, view } from "../state/store.ts";
+import { busy, clipById, layout, notice, playhead, setHead, settings, view } from "../state/store.ts";
 import { ContextMenu } from "./ContextMenu.tsx";
 import { drag } from "./dnd.ts";
 import { download, pickFiles, VIDEO_TYPES } from "./files.ts";
 import { Inspector } from "./Inspector.tsx";
 import { togglePlay } from "./playback.ts";
 import { Preview } from "./Preview.tsx";
-import { setZoom, Timeline } from "./Timeline.tsx";
+import { Timeline } from "./Timeline.tsx";
+import { fitZoom, maxZoom, pxPerFrame, setZoom } from "./timelineState.ts";
 
 export function Editor() {
   useEffect(() => {
@@ -43,9 +44,16 @@ export function Editor() {
         <button onClick={redo} disabled={!canRedo()} title="Redo (Ctrl+Shift+Z)">
           Redo
         </button>
-        <label class="zoom">
+        <label class="zoom" title="Zoom (Alt+wheel, + / −)">
           Zoom
-          <input type="range" min={-2} max={5} step={0.05} value={Math.log2(pxPerFrame.value)} onInput={(e) => setZoom(2 ** Number(e.currentTarget.value))} />
+          <input
+            type="range"
+            min={Math.log2(fitZoom.value)}
+            max={Math.log2(maxZoom.value)}
+            step={0.01}
+            value={Math.log2(pxPerFrame.value)}
+            onInput={(e) => setZoom(2 ** Number(e.currentTarget.value))}
+          />
         </label>
         <span class="spacer" />
         <button class="primary" onClick={exportVideo} disabled={!!busy.value || !!layout.value.error || layout.value.frames.length === 0}>
@@ -59,7 +67,7 @@ export function Editor() {
       <Timeline />
       <ContextMenu />
       {drag.value && (
-        <div class="drag-ghost" style={{ left: drag.value.x + 12, top: drag.value.y + 12 }}>
+        <div class="drag-ghost" style={{ left: `${drag.value.x + 12}px`, top: `${drag.value.y + 12}px` }}>
           {drag.value.payload.label}
           {!drag.value.target && <em> — drop on the output track</em>}
         </div>
