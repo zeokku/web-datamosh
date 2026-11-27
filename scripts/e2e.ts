@@ -89,6 +89,18 @@ try {
     await page.click("text=Append range to output");
     await page.waitForFunction(() => document.querySelector(".lane.output .lane-meta")?.textContent?.startsWith("150 fr"));
   });
+  await step("split preview keeps the last selected clip on the right", async () => {
+    const labels = () => page.locator(".preview-stage .pane-label").allTextContents();
+    const clipName = (await page.locator(".lane.source >> nth=1 >> .lane-name").textContent())!;
+    const check = async () => {
+      const [left, right, ...rest] = await labels();
+      if (rest.length || !left?.startsWith("Output") || !right?.includes(clipName)) throw new Error(`pane labels: ${JSON.stringify(await labels())}`);
+    };
+    await check();
+    await page.click(".lane.output .lane-label");
+    await check();
+    if (!(await page.locator(".preview-stage >> nth=0").getAttribute("class"))?.includes("active")) throw new Error("output pane not active");
+  });
   await step("delete the keyframe at the A→B cut", async () => {
     await page.click(".lane.output .lane-label");
     await press("Shift+ArrowRight");

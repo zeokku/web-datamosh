@@ -12,6 +12,8 @@ export const output = signal<readonly Segment[]>([]);
 export const draftOutput = signal<readonly Segment[] | null>(null);
 
 export const view = signal<View>({ lane: "output" });
+/** The clip lane selected last, shown in the source preview pane. */
+export const sourceClipId = signal<string | null>(null);
 /** Playhead per lane, keyed by `laneKey`. */
 const heads = signal<Readonly<Record<string, number>>>({});
 export const playing = signal(false);
@@ -19,6 +21,9 @@ export const busy = signal<string | null>(null);
 export const notice = signal<{ text: string; error: boolean } | null>(null);
 
 export const clipById = (id: string): SourceClip | undefined => clips.value.find((clip) => clip.id === id);
+
+/** The clip in the source preview pane: the one selected last, else the first. */
+export const sourceClip = computed(() => clips.value.find((clip) => clip.id === sourceClipId.value) ?? clips.value[0] ?? null);
 
 export const layout = computed(() => buildLayout(draftOutput.value ?? output.value, clips.value));
 

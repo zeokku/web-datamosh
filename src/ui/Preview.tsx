@@ -1,6 +1,8 @@
+import type { RefObject } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import { busy, clipById, laneLength, playhead, playing, setHead, settings, view } from "../state/store.ts";
-import { attachPreview, togglePlay } from "./playback.ts";
+import { busy, laneLength, playhead, playing, setHead, settings, sourceClip, view } from "../state/store.ts";
+import type { View } from "../state/types.ts";
+import { attachPreview, selectLane, togglePlay } from "./playback.ts";
 
 const formatTime = (frame: number, fps: number) => {
   const seconds = frame / fps;
@@ -8,23 +10,24 @@ const formatTime = (frame: number, fps: number) => {
 };
 
 export function Preview() {
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const outputCanvas = useRef<HTMLCanvasElement>(null);
+  const sourceCanvas = useRef<HTMLCanvasElement>(null);
   const project = settings.value!;
-  useEffect(() => attachPreview(canvas.current!), []);
+  useEffect(() => attachPreview(outputCanvas.current!, sourceCanvas.current!), []);
 
   const lane = view.value;
   const length = laneLength(lane);
   const step = (delta: number) => setHead(lane, playhead.value + delta);
-  const title = lane.lane === "output" ? "Output (moshed)" : `Source: ${clipById(lane.clipId)?.name ?? ""}`;
+  const clip = sourceClip.value;
 
   return (
     <section class="preview">
-      <div class="preview-stage">
-        <canvas ref={canvas} width={project.width} height={project.height} style={{ aspectRatio: `${project.width} / ${project.height}` }} />
+      <div class="preview-panes">
+        <Pane canvas={outputCanvas} lane={{ lane: "output" }} label="Output (moshed)" />
+        <Pane canvas={sourceCanvas} lane={clip && { lane: "clip", clipId: clip.id }} label={clip ? `Source: ${clip.name}` : "No source clip"} />
         {busy.value && <div class="busy">{busy.value}</div>}
       </div>
       <div class="transport">
-        <span class="preview-title">{title}</span>
         <button onClick={() => step(-1)} title="Previous frame (←)">
           ◀︎
         </button>
@@ -34,10 +37,25 @@ export function Preview() {
         <button onClick={() => step(1)} title="Next frame (→)">
           ▶︎
         </button>
+        <span class="spacer" />
         <span class="timecode">
           {formatTime(playhead.value, project.fps)} · frame {length ? playhead.value : "–"} / {Math.max(0, length - 1)}
         </span>
       </div>
     </section>
+  );
+}
+
+function Pane({ canvas, lane, label }: { canvas: RefObject<HTMLCanvasElement | null>; lane: View | null; label: string }) {
+  const project = settings.value!;
+  const current = view.value;
+  const active = lane !== null && (lane.lane === "output" ? current.lane === "output" : current.lane === "clip" && current.clipId === lane.clipId);
+  return (
+    <div class={`preview-stage${active ? " active" : ""}`} onClick={() => lane && !active && selectLane(lane)}>
+      <canvas ref={canvas} width={project.width} height={project.height} style={{ aspectRatio: `${project.width} / ${project.height}` }} />
+      <span class="pane-label" title={label}>
+        {label}
+      </span>
+    </div>
   );
 }

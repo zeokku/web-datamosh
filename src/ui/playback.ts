@@ -1,18 +1,34 @@
-import { computed, effect, untracked } from "@preact/signals";
+import { computed, effect, type ReadonlySignal, untracked } from "@preact/signals";
 import type { AudioPiece } from "../engine/layout.ts";
 import { FrameView } from "../engine/player.ts";
 import { outputStream, type Stream } from "../engine/stream.ts";
 import { OUTPUT_SAMPLE_RATE, renderAudio } from "../media/audio.ts";
-import { clipById, clips, codec, headOf, layout, notify, playhead, playing, setHead, settings, view } from "../state/store.ts";
+import { clipById, clips, codec, headOf, layout, notify, playing, setHead, settings, sourceClip, sourceClipId, view } from "../state/store.ts";
 import type { View } from "../state/types.ts";
 
-/** The stream of the lane shown in the preview: the moshed output or a clean source clip. */
-const currentStream = computed((): Stream | null => {
-  const lane = view.value;
-  if (lane.lane === "output") return outputStream.value;
-  const clip = clipById(lane.clipId);
-  return clip ? { frames: clip.frames.map((f) => f.data), kinds: clip.frames.map((f) => f.kind) } : null;
-});
+/** A preview canvas and the lane it shows. */
+interface Pane {
+  lane: ReadonlySignal<View | null>;
+  stream: ReadonlySignal<Stream | null>;
+  frameView: FrameView | null;
+}
+
+const OUTPUT: View = { lane: "output" };
+
+const output: Pane = { lane: computed(() => OUTPUT), stream: outputStream, frameView: null };
+const source: Pane = {
+  lane: computed(() => {
+    const clip = sourceClip.value;
+    return clip ? { lane: "clip", clipId: clip.id } : null;
+  }),
+  stream: computed(() => {
+    const clip = sourceClip.value;
+    return clip ? { frames: clip.frames.map((f) => f.data), kinds: clip.frames.map((f) => f.kind) } : null;
+  }),
+  frameView: null,
+};
+
+const paneOf = (lane: View): Pane => (lane.lane === "output" ? output : source);
 
 function audioPieces(lane: View): { pieces: readonly AudioPiece[]; frames: number } {
   if (lane.lane === "output") return { pieces: layout.value.audio, frames: layout.value.frames.length };
@@ -20,39 +36,51 @@ function audioPieces(lane: View): { pieces: readonly AudioPiece[]; frames: numbe
   return { pieces: [{ clipId: lane.clipId, srcStart: 0, srcEnd: frames, outStart: 0, outEnd: frames }], frames };
 }
 
-let frameView: FrameView | null = null;
 let audioContext: AudioContext | null = null;
 let audioNode: AudioBufferSourceNode | null = null;
 let raf = 0;
 
-/** Connects the preview canvas; returns a function that disconnects it. */
-export function attachPreview(canvas: HTMLCanvasElement): () => void {
-  frameView = new FrameView(canvas, (message) => notify(message, true));
-  const disposers = [
-    effect(() => {
-      const stream = currentStream.value;
-      const config = codec.value?.decoderConfig ?? null;
-      untracked(() => {
-        frameView?.setStream(stream, config);
-        frameView?.show(playhead.value);
-      });
-    }),
-    effect(() => {
-      if (!playing.value) frameView?.show(playhead.value);
-    }),
-  ];
+/** Connects the output and source preview canvases; returns a function that disconnects them. */
+export function attachPreview(outputCanvas: HTMLCanvasElement, sourceCanvas: HTMLCanvasElement): () => void {
+  const detach = [attachPane(output, outputCanvas), attachPane(source, sourceCanvas)];
   return () => {
     pause();
-    disposers.forEach((dispose) => dispose());
-    frameView?.dispose();
-    frameView = null;
+    detach.forEach((dispose) => dispose());
   };
 }
 
-/** Shows `lane` in the preview. */
+function attachPane(pane: Pane, canvas: HTMLCanvasElement): () => void {
+  const frameView = new FrameView(canvas, (message) => notify(message, true));
+  pane.frameView = frameView;
+  const showHead = () => {
+    const lane = pane.lane.value;
+    if (lane) frameView.show(headOf(lane));
+  };
+  const disposers = [
+    effect(() => {
+      const stream = pane.stream.value;
+      const config = codec.value?.decoderConfig ?? null;
+      untracked(() => {
+        frameView.setStream(stream, config);
+        showHead();
+      });
+    }),
+    effect(() => {
+      if (!playing.value) showHead();
+    }),
+  ];
+  return () => {
+    disposers.forEach((dispose) => dispose());
+    frameView.dispose();
+    pane.frameView = null;
+  };
+}
+
+/** Selects `lane` for the transport; a clip lane also becomes the source pane's clip. */
 export function selectLane(lane: View): void {
   if (playing.value) pause();
   view.value = lane;
+  if (lane.lane === "clip") sourceClipId.value = lane.clipId;
 }
 
 export function togglePlay(): void {
@@ -62,8 +90,9 @@ export function togglePlay(): void {
 
 export function play(): void {
   const project = settings.value;
-  if (!project || !currentStream.value) return;
   const lane = view.value;
+  const pane = paneOf(lane);
+  if (!project || !pane.stream.value) return;
   const { pieces, frames } = audioPieces(lane);
   const startFrame = headOf(lane) >= frames - 1 ? 0 : headOf(lane);
 
@@ -90,7 +119,7 @@ export function play(): void {
       return;
     }
     if (frame !== headOf(lane)) setHead(lane, frame);
-    frameView?.show(frame);
+    pane.frameView?.show(frame);
     raf = requestAnimationFrame(tick);
   };
   raf = requestAnimationFrame(tick);
@@ -105,5 +134,6 @@ export function pause(): void {
 }
 
 export function redrawPreview(): void {
-  frameView?.redraw();
+  output.frameView?.redraw();
+  source.frameView?.redraw();
 }
